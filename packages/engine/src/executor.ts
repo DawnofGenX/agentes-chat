@@ -535,7 +535,7 @@ import {
 import { type Approval, type InvokeResult, isSensitive, type ToolGateway } from "./tools/gateway";
 import { toolKind } from "./tools/run-policy";
 import { grantedScopeKeys, grantKey } from "./tools/scopes";
-import type { ToolContext, ToolDefinition, ToolOutput } from "./tools/types";
+import type { ToolContext, ToolDefinition, ToolOutput, UnlistedWhy } from "./tools/types";
 import { closeDoneTurnThread, postHandOffResult } from "./turn-thread";
 import { slowMarks, type TurnTrace, turnRecorder } from "./turn-trace";
 import {
@@ -788,6 +788,11 @@ export interface Transcript {
    * (`heldWords`), or alone when the run ends without any (a pass, an empty turn, a closing line, a failure).
    */
   held?: string;
+  /**
+   * `held` carries a reply held beside a return of its own (`meanwhile`), whose nudge says it goes out with what the run
+   * adds (`RETURN_MEANWHILE_NUDGE`): the next words go out below it, or it goes alone, never in its place (`heldWords`).
+   */
+  heldMeanwhile?: true;
   /**
    * Its last message was a reply judged `untried`, or a promise (`"promise"`), posted at once (`shownNudge`): the next
    * words go out below it, unless they only restate it or say there is nothing to add (`heldWords`). Words a promise's
@@ -2447,6 +2452,8 @@ async function executeRunInner(
     prof.slowSources.push({ source, ms });
     deps.onTiming?.("tool_source_ms", ms, { source, runId: run.id, orgId: run.orgId });
   };
+  const unlisted = new Map<string, UnlistedWhy>();
+  ctx.unlistedConnection = (connectionId, why) => unlisted.set(connectionId, why);
   // Independent reads together: the trigger, the tools it may use, and whether a new run's agent can think.
   const [triggerRows, granted, ai] = await Promise.all([
     !needsContext
@@ -3119,6 +3126,7 @@ async function executeRunInner(
       transcript.lastPosted = body.trim();
       // Its words went out, the held reply with them or in their place (`heldWords`), or before them (`closeWith`).
       delete transcript.held;
+      delete transcript.heldMeanwhile;
       delete transcript.heldWording;
       delete transcript.addsTo;
     }
@@ -3133,7 +3141,8 @@ async function executeRunInner(
   /**
    * What a message of the run says when it held a reply back (`held`): `words` alone when they stand on their own, the
    * held reply with them, or the held reply alone when they add nothing ("nothing to add", "see above", no words, the
-   * same words again). A judge error keeps both: nothing it wrote is lost.
+   * same words again). A judge error keeps both: nothing it wrote is lost. A reply held beside its own return
+   * (`heldMeanwhile`) is never replaced: what the run went on with is a part it adds, whatever it is about.
    */
   const heldWords = async (words: string): Promise<string> => {
     const read = async (held: string) =>
@@ -3157,7 +3166,7 @@ async function executeRunInner(
     if (!held) return words;
     if (!words || words.trim() === held.trim()) return held;
     const r = await read(held);
-    return r === "reply" ? words : r === "held" ? held : `${held}\n\n${words}`;
+    return r === "held" ? held : r === "reply" && !transcript?.heldMeanwhile ? words : `${held}\n\n${words}`;
   };
 
   const saveTranscript = (tx: Executor, t: Transcript) =>
@@ -3200,7 +3209,11 @@ async function executeRunInner(
     const [pending, skillList, repositories, browsers, workApplies, choicesApply, sayNowHere, voiceNow] =
       await Promise.all([
         deps.tools
-          ? pendingConnectors(db, run.orgId, new Set(granted.map((t) => t.name))).catch(() => [])
+          ? pendingConnectors(db, run.orgId, new Set(granted.map((t) => t.name)), {
+              agentId: run.agentId,
+              heldBack,
+              unlisted,
+            }).catch(() => [])
           : ([] as { label: string; reason: string }[]),
         // Skills: only names and descriptions here; the body loads with `load_skill` (progressive disclosure).
         tools.some((t) => t.name === "load_skill") ? enabledSkills(db, run.orgId, agent.id, run.id) : [],
@@ -4638,6 +4651,7 @@ async function executeRunInner(
     t.pending = { calls: [{ toolUseId, name: ASK_USER_TOOL, questionId, bridged: true }] };
     // Its question carries the reply it held back (`heldWords`), and is its next words.
     delete t.held;
+    delete t.heldMeanwhile;
     delete t.heldWording;
     const pause = await db.transaction(async (tx) => {
       const posted = await postPauseCards(tx, run, {
@@ -8194,8 +8208,10 @@ async function executeRunInner(
         // So does a promise it is sent to keep: a next turn that only sets a follow-up and restates it, or says nothing
         // changed, adds nothing below it (`heldWords`).
         const shown = (decision.rule === "untried" || decision.rule === "promise") && !betweenAgents && !callAsk;
-        // A reply beside a return of its own waits for the work it goes on with now (`RETURN_MEANWHILE_NUDGE`).
+        // A reply beside a return of its own waits for the work it goes on with now (`RETURN_MEANWHILE_NUDGE`); held
+        // again later with what that work added, it keeps its mark (`heldMeanwhile`).
         if ((decision.rule === "untried" && !shown) || decision.rule === "meanwhile") t.held = text;
+        if (decision.rule === "meanwhile") t.heldMeanwhile = true;
         // A check that couldn't run says so in its own nudge (`uncheckedNudge`).
         const nudge = shown
           ? shownNudge(decision.nudge)
@@ -8235,6 +8251,7 @@ async function executeRunInner(
           if (decision.rule === "tool_names" || decision.rule === "local_paths") {
             t.heldWording = await publishable(db, replyThreadId, text);
             delete t.held;
+            delete t.heldMeanwhile;
           }
           await saveTranscript(db, t);
           continue;
