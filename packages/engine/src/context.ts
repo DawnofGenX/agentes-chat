@@ -814,6 +814,8 @@ export interface RunContext {
    * picked up again.
    */
   sessionPrompt: string[];
+  /** The ready plugins' instructions shown to the agent, or null when it has none. */
+  pluginsPrompt: string | null;
   /** A personal workspace (ADR 0159): the blocks the executor adds speak of one person and their agents too. */
   personal: boolean;
   /** The app language of the person the run is for (English for nobody): how the executor names the app's places. */
@@ -1876,6 +1878,7 @@ export async function buildRunContext(
       workIssueId ??
       (taskAsked && taskHere ? taskHere.issueId : null) ??
       (typeof trigger.meta?.issueId === "string" ? trigger.meta.issueId : null),
+    pluginsPrompt: await plugins,
     sessionPrompt: [
       // The rules, the organization's context and the agent's block (name, role, instructions), as the session's system
       // text holds them: a line "# This conversation" carries isn't one (`changedForSession` brings it).

@@ -462,3 +462,46 @@ describe("what its sessions keep, recalled elsewhere", () => {
     expect(await memoryOf(background.id)).not.toContain(note.id);
   });
 });
+
+
+describe("plugins in the prompt key (#2909)", () => {
+  test("a ready plugin starts a new session and is in its system prompt", async () => {
+    f = await setup({ contextTools: true });
+    const machineId = await computerAgent();
+    const row = await codeSession(f, { machineId });
+    const { brain, turns } = scriptedBrain(() => [{ type: "done", text: "Okay." }]);
+    const handlers = handlersWith(brain);
+
+    const first = await say(row.channelId, "@dev hello", row.rootMessageId);
+    await drainOutbox(f.db, handlers);
+    expect(turns[0]?.session?.resume).toBe(false);
+    expect(turns[0]?.system ?? "").not.toContain("# Plugins");
+
+    await f.db.insert(schema.agentPlugins).values({
+      orgId: f.org.id,
+      agentId: f.agent.id,
+      plugin: "whatsapp",
+      status: "ready",
+      machineId,
+    });
+    const second = await say(row.channelId, "@dev use whatsapp", row.rootMessageId);
+    await drainOutbox(f.db, handlers);
+    expect(turns[1]?.system ?? "").toContain("# Plugins");
+    expect(turns[1]?.session?.resume).toBe(false);
+    expect(turns[1]?.session?.id).not.toBe(turns[0]?.session?.id);
+
+    const third = await say(row.channelId, "@dev again", row.rootMessageId);
+    await drainOutbox(f.db, handlers);
+    expect(turns[1]?.session?.id).not.toBe(turns[0]?.session?.id);
+    expect(turns[2]?.session?.id).toBe(turns[1]?.session?.id);
+    const keyOf = async (triggerId: string) => {
+      const run = await runOf(triggerId);
+      const kept = (run.state ?? run.transcript) as { promptKey?: string } | null;
+      return kept?.promptKey;
+    };
+    const [firstKey, secondKey, thirdKey] = [await keyOf(first.id), await keyOf(second.id), await keyOf(third.id)];
+    expect(firstKey).toBeTruthy();
+    expect(secondKey).not.toBe(firstKey);
+    expect(thirdKey).toBe(secondKey);
+  });
+});

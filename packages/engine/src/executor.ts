@@ -3531,6 +3531,9 @@ async function executeRunInner(
       ...context.sessionPrompt.map((text, i) => [promptNames[i] ?? `part${i}`, text] as [string, unknown]),
       ["repositories", repositories],
       ["browsers", browsers],
+      // Installing or removing a ready plugin changes what the session must learn (#2909). Absent when there are
+      // none, so no other session's key changes.
+      ...(context.pluginsPrompt ? [["plugins", context.pluginsPrompt] as [string, unknown]] : []),
       // A resumed session keeps the text it began with. Absent when there is none, so no other session's key changes.
       ["serverNotes", serverNotes ? [serverNotes] : [], true],
       // Per connection (a second database shares `database:read`); the agent's grant rows too, so a tool the
