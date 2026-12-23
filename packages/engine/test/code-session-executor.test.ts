@@ -463,7 +463,6 @@ describe("what its sessions keep, recalled elsewhere", () => {
   });
 });
 
-
 describe("plugins in the prompt key (#2909)", () => {
   test("a ready plugin starts a new session and is in its system prompt", async () => {
     f = await setup({ contextTools: true });
