@@ -519,9 +519,8 @@ describe("knowledge", () => {
   });
 });
 
-
 describe("dashboard widgets on the person's Home board", () => {
-  test.each(["", "home"])('remove_widget resolves %j to the person\'s Home board', async (target) => {
+  test.each(["", "home"])("remove_widget resolves %j to the person's Home board", async (target) => {
     f = await setup({ rightHand: true });
     const ctx = await lodiRun(f, f.owner.id, "remove the widget from my Home board");
     const [home] = await f.db
@@ -545,8 +544,8 @@ describe("dashboard widgets on the person's Home board", () => {
     });
     expect(posted?.card.params.words).toMatchObject({ name: "Home", widget: "Despesas" });
     await decideWorkspaceAction({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, posted?.id ?? "", "apply");
-    expect(
-      await f.db.select().from(schema.dashboardWidgets).where(eq(schema.dashboardWidgets.id, widget!.id)),
-    ).toEqual([]);
+    expect(await f.db.select().from(schema.dashboardWidgets).where(eq(schema.dashboardWidgets.id, widget!.id))).toEqual(
+      [],
+    );
   });
 });

@@ -328,9 +328,7 @@ const dashboardAction: WorkspaceAction = {
       input.op === "remove_widget" && (key === "" || key === "home") && ownHome
         ? ownHome
         : oneNamed(
-            rows.filter(
-              (row) => row.kind !== "home" || (input.op === "remove_widget" && row.ownerUserId === person),
-            ),
+            rows.filter((row) => row.kind !== "home" || (input.op === "remove_widget" && row.ownerUserId === person)),
             wanted,
             "dashboard",
           );
